@@ -7,6 +7,7 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import org.junit.jupiter.api.Test;
+import pl.aiwcorpo.mcp.cedar.entities.Caller;
 import pl.aiwcorpo.mcp.cedar.entities.ResolvedResource;
 import pl.aiwcorpo.mcp.platform.test.PolicyDecisions;
 import pl.aiwcorpo.mcp.platform.test.PolicyDecisions.Decision;
@@ -41,6 +42,25 @@ class ServicedeskPolicyDecisionsTest {
     private static ResolvedResource ticket(String id, String queueId, List<String> classification) {
         Ticket ticket = new Ticket(id, queueId, null, null, null, null, null, null);
         return ServicedeskResourceDescription.of(new ClassifiedTicket(ticket, new Queue(queueId, classification)));
+    }
+
+    @Test
+    void anAgentIsDecidedOnlyFromAnAgentClientAndAPolicyCanForbidAgents() {
+        Caller agent = Caller.of("3b0f6c52-8f3e-4f0e-b6a2-5d5a1f0e9c11", "service-account-agent-reports", List.of(READ, IT), "agent-reports")
+                .withPrincipalType("agent");
+        Caller agentFromHumanClient = Caller.of("3b0f6c52-8f3e-4f0e-b6a2-5d5a1f0e9c11", "service-account-agent-reports", List.of(READ, IT), "claude-code")
+                .withPrincipalType("agent");
+        ResolvedResource resource = queue("IT", null);
+        policies.assertDenied(agent, "read", resource);
+
+        policies.allowedAgentClients("agent-reports");
+        policies.assertAllowed(agent, "read", resource);
+        assertThat(policies.decide(agentFromHumanClient, "read", resource).errors()).anyMatch(error -> error.contains("not allowed by the policy data"));
+
+        PolicyDecisions noAgents = policies.override("override-no-agents",
+                "forbid (principal, action == ServiceDesk::Action::\"read\", resource) when { context has principalType && context.principalType == \"agent\" };");
+        assertThat(noAgents.decide(agent, "read", resource).determiningPolicies()).containsExactly("override-no-agents");
+        noAgents.assertAllowed(PolicyDecisions.caller(READ, IT), "read", resource);
     }
 
     @Test
